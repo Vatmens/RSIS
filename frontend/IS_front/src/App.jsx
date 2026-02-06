@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import axios from 'axios'
 import './App.css'
+import Profile from './Profile';
 
 function App() {
   const [username, setUsername] = useState('')
@@ -33,15 +34,9 @@ function App() {
 
   // Головне вікно (відображається після входу)
   if (userToken) {
-    return (
-      <div style={{ padding: '2rem' }}>
-        <h1>Головне вікно "Remote Notebook"</h1>
-        <p>Вітаємо, {username}!</p>
-        <p>Ваш токен: {userToken}</p>
-        <button onClick={handleLogout}>Вийти</button>
-      </div>
-    )
+      return <Profile token={userToken} onLogout={handleLogout} />;
   }
+  
 
   // Форма входу
   return (
