@@ -1,98 +1,94 @@
-import logging
-import os
-import shutil
-import re 
-from fastapi import UploadFile
-from app.domain.models import UserLogin, AuthResponse, User, UserProfileUpdate
-from app.repositories.user_repo import IUserRepository
+from fastapi import Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
+from jose import JWTError, jwt
+from datetime import timedelta
 
-# Налаштовуємо логер
-logger = logging.getLogger("AuthService")
+# Імпортуємо моделі та репозиторій
+from app.domain.models import User, UserCreate, UserLogin, AuthResponse
+from app.repositories.user_repo import MongoUserRepository 
+
+# !!! ІМПОРТУЄМО УТИЛІТИ БЕЗПЕКИ !!!
+from app.utils.security import (
+    verify_password, 
+    get_password_hash, 
+    create_access_token, 
+    SECRET_KEY, 
+    ALGORITHM,
+    ACCESS_TOKEN_EXPIRE_MINUTES
+)
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login")
 
 class AuthService:
-    def __init__(self, user_repo: IUserRepository):
+    def __init__(self, user_repo: MongoUserRepository):
         self.user_repo = user_repo
 
-    # ---------------------------
-    # ЛОГІКА ЛАБОРАТОРНОЇ №1 (Вхід)
-    # ---------------------------
-    def authenticate(self, credentials: UserLogin) -> AuthResponse:
-        logger.info(f"Спроба входу користувача: '{credentials.username}'")
+    async def register_user(self, user_data: UserCreate) -> User:
+        # Перевіряємо, чи існує користувач
+        existing_user = await self.user_repo.get_by_username(user_data.username)
+        if existing_user:
+            raise HTTPException(status_code=400, detail="Username already registered")
         
-        user = self.user_repo.get_user_by_username(credentials.username)
+        # Хешуємо пароль через утиліту
+        hashed_password = get_password_hash(user_data.password)
         
-        if not user:
-            logger.warning(f"Невдалий вхід: Користувача '{credentials.username}' не знайдено")
-            raise ValueError("Invalid username or password")
+        new_user = User(
+            username=user_data.username,
+            password_hash=hashed_password,
+            role=user_data.role,
+            nickname=user_data.nickname,
+            first_name=user_data.first_name,
+            last_name=user_data.last_name
+        )
+        
+        return await self.user_repo.create(new_user)
+
+    async def authenticate_user(self, data: UserLogin) -> AuthResponse:
+        user = await self.user_repo.get_by_username(data.username)
+        
+        # Перевіряємо пароль через утиліту
+        if not user or not verify_password(data.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect username or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
             
-        if user.password_hash != credentials.password:
-            logger.warning(f"Невдалий вхід: Невірний пароль для '{credentials.username}'")
-            raise ValueError("Invalid username or password")
-            
-        logger.info(f"Успішний вхід користувача: '{credentials.username}'")
-        return AuthResponse(token=f"fake-jwt-token-{user.id}", message="Login successful")
+        if not user.is_active:
+             raise HTTPException(status_code=400, detail="User is blocked")
 
-    # ---------------------------
-    # ЛОГІКА ЛАБОРАТОРНОЇ №2 (Профіль)
-    # ---------------------------
-    def get_profile(self, user_id: int) -> User:
-        user = self.user_repo.get_user_by_id(user_id)
-        if not user:
-            raise ValueError("User not found")
-        return user
-
-    def update_profile(self, user_id: int, data: UserProfileUpdate) -> User:
-        # Валідація: Nickname обов'язковий (пункт 4а з прецеденту)
-        if not data.nickname or not data.nickname.strip():
-             raise ValueError("Nickname is required")
-
-        # --- 2. ДОДАЙТЕ ЦЮ ПЕРЕВІРКУ (щоб пройшов тест на валидацію) ---
-        if not re.match(r"^[a-zA-Z0-9_]+$", data.nickname):
-            raise ValueError("Nickname contains invalid characters")
-
-        user = self.get_profile(user_id)
+        access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         
-        # Оновлення полів
-        user.nickname = data.nickname
-        user.first_name = data.first_name
-        user.last_name = data.last_name
-        user.date_of_birth = data.date_of_birth
-        user.sex = data.sex
-        user.status = data.status
+        # Створюємо токен через утиліту
+        access_token = create_access_token(
+            data={"sub": user.username, "role": user.role.value},
+            expires_delta=access_token_expires
+        )
         
-        updated_user = self.user_repo.update_user(user)
-        logger.info(f"Профіль користувача {user_id} оновлено")
-        return updated_user
+        return AuthResponse(
+            token=access_token, 
+            message="Login successful"
+        )
 
-    async def update_avatar(self, user_id: int, file: UploadFile) -> User:
-        # Валідація формату (пункт 5б)
-        if file.content_type not in ["image/jpeg", "image/png"]:
-            raise ValueError("Only image files are allowed")
+# --- DEPENDENCY INJECTION ---
 
-        # Валідація розміру (пункт 5а)
-        file.file.seek(0, os.SEEK_END)
-        file_size = file.file.tell()
-        file.file.seek(0) # Повертаємо курсор на початок
-
-        if file_size > 1 * 1024 * 1024: # 1 MB
-            raise ValueError("Maximum size: 1 MB")
-
-        # Збереження файлу
-        upload_dir = "uploads/profiles"
-        os.makedirs(upload_dir, exist_ok=True)
-        
-        # Отримуємо розширення файлу
-        extension = file.filename.split(".")[-1]
-        # Формуємо ім'я: 1_avatar.jpg (завжди перезаписуватиме старе фото юзера 1)
-        file_path = f"{upload_dir}/{user_id}_avatar.{extension}"
-        
-        with open(file_path, "wb+") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        # Оновлюємо шлях в БД
-        user = self.get_profile(user_id)
-        user.photo_path = file_path
-        
-        updated_user = self.user_repo.update_user(user)
-        logger.info(f"Фото профілю користувача {user_id} оновлено")
-        return updated_user
+async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        username: str = payload.get("sub")
+        if username is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+    
+    repo = MongoUserRepository()
+    user = await repo.get_by_username(username)
+    
+    if user is None:
+        raise credentials_exception
+    return user

@@ -1,63 +1,72 @@
 from typing import List, Optional
-from sqlalchemy.orm import Session
-from app.domain.entities import NoteEntity
-from app.domain.models import Note as NoteModel
+from bson import ObjectId
+from datetime import datetime
+from app.database import notes_collection
+from app.domain.models import Note
 
-# --- SQL РЕАЛІЗАЦІЯ ---
-class SqlNoteRepository:
-    def __init__(self, db: Session):
-        self.db = db
+class MongoNoteRepository:
+    """
+    Репозиторій для роботи з нотатками через MongoDB (Motor)
+    """
 
-    def get_all_by_user(self, user_id: int) -> List[NoteEntity]:
-        return self.db.query(NoteEntity).filter(NoteEntity.user_id == user_id).all()
-
-    def get_by_id(self, note_id: int) -> NoteEntity:
-        return self.db.query(NoteEntity).filter(NoteEntity.id == note_id).first()
-
-    def create(self, note_entity: NoteEntity) -> NoteEntity:
-        self.db.add(note_entity)
-        self.db.commit()
-        self.db.refresh(note_entity)
-        return note_entity
-
-    def update(self, note_entity: NoteEntity) -> NoteEntity:
-        self.db.commit()
-        self.db.refresh(note_entity)
-        return note_entity
-
-    def delete(self, note_entity: NoteEntity):
-        self.db.delete(note_entity)
-        self.db.commit()
-
-# --- IN-MEMORY РЕАЛІЗАЦІЯ (ДЛЯ ТЕСТІВ) ---
-class InMemoryNoteRepository:
-    def __init__(self):
-        self.notes = {}
-        self.next_id = 1
-
-    def get_all_by_user(self, user_id: int) -> List[NoteModel]:
-        return [n for n in self.notes.values() if n.user_id == user_id]
-
-    def get_by_id(self, note_id: int) -> Optional[NoteModel]:
-        return self.notes.get(note_id)
-
-    def create(self, note: NoteModel) -> NoteModel:
-        # Симуляція автоінкременту та збереження
-        if note.id == 0:
-            note.id = self.next_id
-            self.next_id += 1
-        self.notes[note.id] = note
+    async def create(self, note: Note) -> Note:
+        # 1. Конвертуємо Pydantic модель у словник
+        # exclude={"id"} важливо, щоб Mongo сам згенерував _id
+        note_dict = note.model_dump(by_alias=True, exclude={"id"})
+        
+        # 2. Вставляємо в базу
+        result = await notes_collection.insert_one(note_dict)
+        
+        # 3. Присвоюємо згенерований ID назад у модель
+        note.id = str(result.inserted_id)
         return note
 
-    def update(self, note: NoteModel) -> NoteModel:
-        self.notes[note.id] = note
-        return note
+    async def get_all_by_user(self, user_id: str) -> List[Note]:
+        notes = []
+        # Шукаємо всі записи, де user_id збігається
+        cursor = notes_collection.find({"user_id": user_id})
+        
+        # Асинхронно перебираємо курсор
+        async for document in cursor:
+            # Конвертуємо BSON документ назад у Pydantic модель
+            notes.append(Note(**document))
+            
+        return notes
 
-    def delete(self, note):
-        # Приймаємо об'єкт, видаляємо за ID
-        if isinstance(note, NoteModel):
-             if note.id in self.notes:
-                del self.notes[note.id]
-        elif isinstance(note, int): # Якщо передали ID
-             if note in self.notes:
-                del self.notes[note]
+    async def get_by_id(self, note_id: str) -> Optional[Note]:
+        # Перевірка на валідність ObjectId, щоб уникнути помилок драйвера
+        if not ObjectId.is_valid(note_id):
+            return None
+            
+        document = await notes_collection.find_one({"_id": ObjectId(note_id)})
+        
+        if document:
+            return Note(**document)
+        return None
+
+    async def update(self, note_id: str, update_data: dict) -> Optional[Note]:
+        if not ObjectId.is_valid(note_id):
+            return None
+
+        # Оновлюємо поле updated_at автоматично
+        update_data["updated_at"] = datetime.utcnow()
+
+        # Виконуємо update
+        result = await notes_collection.update_one(
+            {"_id": ObjectId(note_id)},
+            {"$set": update_data}
+        )
+
+        if result.modified_count > 0:
+            # Якщо оновлення успішне, повертаємо оновлений об'єкт
+            return await self.get_by_id(note_id)
+        
+        # Якщо нічого не змінилось (або ID не знайдено)
+        return await self.get_by_id(note_id)
+
+    async def delete(self, note_id: str) -> bool:
+        if not ObjectId.is_valid(note_id):
+            return False
+            
+        result = await notes_collection.delete_one({"_id": ObjectId(note_id)})
+        return result.deleted_count > 0

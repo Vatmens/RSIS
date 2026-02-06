@@ -1,79 +1,43 @@
-from abc import ABC, abstractmethod
-from typing import Optional, Dict
-from sqlalchemy.orm import Session
-from app.domain.entities import UserEntity
-from app.domain.models import User as UserModel
+from typing import List, Optional
+from bson import ObjectId
+from app.database import users_collection
+from app.domain.models import User
 
-# --- ІНТЕРФЕЙС ---
-class IUserRepository(ABC):
-    @abstractmethod
-    def get_user_by_username(self, username: str) -> Optional[UserEntity]:
-        pass
+class MongoUserRepository:
+    async def get_all(self) -> List[User]:
+        users = []
+        cursor = users_collection.find({})
+        async for doc in cursor:
+            users.append(User(**doc))
+        return users
 
-    @abstractmethod
-    def get_user_by_id(self, user_id: int) -> Optional[UserEntity]:
-        pass
+    async def get_by_username(self, username: str) -> Optional[User]:
+        doc = await users_collection.find_one({"username": username})
+        return User(**doc) if doc else None
 
-    @abstractmethod
-    def create_user(self, user_data: UserModel):
-        pass
+    async def get_by_id(self, user_id: str) -> Optional[User]:
+        if not ObjectId.is_valid(user_id):
+            return None
+        doc = await users_collection.find_one({"_id": ObjectId(user_id)})
+        return User(**doc) if doc else None
 
-    @abstractmethod
-    def update_user(self, user_entity: UserEntity):
-        pass
+    async def create(self, user: User) -> User:
+        user_dict = user.model_dump(by_alias=True, exclude={"id"})
+        result = await users_collection.insert_one(user_dict)
+        user.id = str(result.inserted_id)
+        return user
 
-# --- SQL РЕАЛІЗАЦІЯ (ДЛЯ MAIN.PY) ---
-class SqlUserRepository(IUserRepository):
-    def __init__(self, db: Session):
-        self.db = db
-
-    def get_user_by_username(self, username: str) -> Optional[UserEntity]:
-        return self.db.query(UserEntity).filter(UserEntity.username == username).first()
-
-    def get_user_by_id(self, user_id: int) -> Optional[UserEntity]:
-        return self.db.query(UserEntity).filter(UserEntity.id == user_id).first()
-
-    def create_user(self, user_data: UserModel):
-        db_user = UserEntity(
-            username=user_data.username,
-            password_hash=user_data.password_hash,
-            nickname=user_data.nickname,
-            first_name=user_data.first_name,
-            last_name=user_data.last_name,
-            date_of_birth=user_data.date_of_birth,
-            sex=user_data.sex,
-            status=user_data.status,
-            photo_path=user_data.photo_path
+    async def update(self, user_id: str, update_data: dict) -> bool:
+        if not ObjectId.is_valid(user_id):
+            return False
+        result = await users_collection.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": update_data}
         )
-        self.db.add(db_user)
-        self.db.commit()
-        self.db.refresh(db_user)
-        return db_user
+        return result.modified_count > 0
 
-    def update_user(self, user_entity: UserEntity):
-        self.db.commit()
-        self.db.refresh(user_entity)
-        return user_entity
-
-# --- IN-MEMORY РЕАЛІЗАЦІЯ (ДЛЯ ТЕСТІВ) ---
-class InMemoryUserRepository(IUserRepository):
-    def __init__(self):
-        self.users: Dict[int, UserModel] = {} # Зберігаємо Pydantic моделі, але імітуємо поведінку
-
-    def get_user_by_username(self, username: str) -> Optional[UserModel]:
-        for user in self.users.values():
-            if user.username == username:
-                return user
-        return None
-
-    def get_user_by_id(self, user_id: int) -> Optional[UserModel]:
-        return self.users.get(user_id)
-
-    def create_user(self, user: UserModel):
-        # Для тестів просто зберігаємо
-        self.users[user.id] = user
-        return user
-
-    def update_user(self, user: UserModel):
-        self.users[user.id] = user
-        return user
+    async def delete(self, user_id: str) -> bool:
+        if not ObjectId.is_valid(user_id):
+            return False
+        result = await users_collection.delete_one({"_id": ObjectId(user_id)})
+        return result.deleted_count > 0

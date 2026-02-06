@@ -1,25 +1,21 @@
-from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
 
-# Створюємо файл бази даних "sql_app.db" у поточній папці
-SQLALCHEMY_DATABASE_URL = "sqlite:///./sql_app.db"
+# URL підключення (замініть на свій, якщо треба)
+MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
+DB_NAME = "lab4_db"
 
-# Створюємо двигун (check_same_thread потрібен тільки для SQLite)
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
-)
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
-# Створюємо фабрику сесій (це як "з'єднання" з базою)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# Колекції
+users_collection = db["users"]
+notes_collection = db["notes"]
 
-# Базовий клас для наших моделей (таблиць)
-Base = declarative_base()
-
-# Функція для отримання сесії (використовуватимемо в main.py)
-def get_db():
-    db = SessionLocal()
+# Helper для перевірки підключення (можна викликати при старті)
+async def check_db_connection():
     try:
-        yield db
-    finally:
-        db.close()
+        await client.server_info()
+        print(f"Connected to MongoDB: {DB_NAME}")
+    except Exception as e:
+        print(f"Error connecting to MongoDB: {e}")

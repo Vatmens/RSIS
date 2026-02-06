@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 
 function Profile({ token, onLogout }) {
-  const userId = 1; // Hardcoded ID
   const [user, setUser] = useState(null); // Дані для перегляду
   const [isEditing, setIsEditing] = useState(false); // Режим редагування
 
@@ -13,7 +12,7 @@ function Profile({ token, onLogout }) {
     last_name: '',
     date_of_birth: '',
     sex: false,
-    status: 'Student'
+    status: 'student' // Маленькими, як в Enum на бекенді
   });
   
   const [photo, setPhoto] = useState(null);
@@ -24,28 +23,36 @@ function Profile({ token, onLogout }) {
   // Завантаження даних профілю
   const fetchProfile = async () => {
     try {
-      const res = await axios.get(`http://127.0.0.1:8000/profile/${userId}`);
+      // ВИПРАВЛЕНО: Використовуємо /me і токен
+      const res = await axios.get(`http://127.0.0.1:8000/profile/me`, {
+          headers: { Authorization: `Bearer ${token}` }
+      });
       setUser(res.data);
-      // Заповнюємо форму поточними даними (Крок 2)
+      
+      // Заповнюємо форму поточними даними
       setFormData({
         nickname: res.data.nickname || '',
         first_name: res.data.first_name || '',
         last_name: res.data.last_name || '',
-        date_of_birth: res.data.date_of_birth || '',
+        date_of_birth: res.data.date_of_birth ? res.data.date_of_birth.split('T')[0] : '', // Форматуємо дату для input type="date"
         sex: res.data.sex || false,
-        status: res.data.status || 'Student'
+        status: res.data.status || 'student'
       });
+      
       if (res.data.photo_path) {
         setPreview(`http://127.0.0.1:8000/${res.data.photo_path}`);
       }
     } catch (err) {
-      console.error("Не вдалося завантажити профіль");
+      console.error("Не вдалося завантажити профіль", err);
+      if (err.response && err.response.status === 401) {
+          onLogout(); // Якщо токен протух - викидаємо
+      }
     }
   };
 
   useEffect(() => {
-    fetchProfile();
-  }, []);
+    if (token) fetchProfile();
+  }, [token]);
 
   // Обробка зміни полів
   const handleChange = (e) => {
@@ -101,7 +108,7 @@ function Profile({ token, onLogout }) {
     const newErrors = {};
     let hasError = false;
 
-    // 1. Валідація Нікнейму (Латиниця, цифри, підкреслення)
+    // 1. Валідація Нікнейму
     const nicknameRegex = /^[a-zA-Z0-9_]+$/; 
     if (!formData.nickname.trim()) {
         newErrors.nickname = "Нікнейм обов'язковий";
@@ -112,7 +119,6 @@ function Profile({ token, onLogout }) {
     }
 
     // 2. Валідація Імені та Прізвища
-    // Дозволяємо: Літери (укр/англ), пробіл, дефіс, апостроф. Ніяких цифр чи дужок.
     const nameRegex = /^[a-zA-Zа-яА-ЯіІїЇєЄґҐ\s\-']+$/;
 
     if (formData.first_name && !nameRegex.test(formData.first_name)) {
@@ -125,13 +131,12 @@ function Profile({ token, onLogout }) {
         hasError = true;
     }
 
-    // 3. Валідація Дати (обов'язкове заповнення)
+    // 3. Валідація Дати
     if (!formData.date_of_birth) {
         newErrors.date_of_birth = "Введіть дату народження";
         hasError = true;
     }
 
-    // Якщо є помилки - показуємо їх і стоп
     if (hasError) {
         setFieldErrors(newErrors);
         return;
@@ -139,12 +144,19 @@ function Profile({ token, onLogout }) {
     // --- КІНЕЦЬ ВАЛІДАЦІЇ ---
 
     try {
-        await axios.put(`http://127.0.0.1:8000/profile/${userId}`, formData);
+        // ВИПРАВЛЕНО: Використовуємо /me і токен
+        await axios.put(`http://127.0.0.1:8000/profile/me`, formData, {
+            headers: { Authorization: `Bearer ${token}` }
+        });
         
         if (photo) {
             const data = new FormData();
             data.append('file', photo);
-            await axios.post(`http://127.0.0.1:8000/profile/${userId}/avatar`, data);
+            // Цей маршрут теж треба перевірити на беку, якщо він є
+            // Якщо ні - можливо треба додати або прибрати завантаження фото поки що
+            // await axios.post(`http://127.0.0.1:8000/profile/me/avatar`, data, {
+            //    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
+            // });
         }
 
         alert("Профіль успішно збережено!");
@@ -155,6 +167,7 @@ function Profile({ token, onLogout }) {
 
     } catch (err) {
         const msg = err.response?.data?.detail || "Failed to save profile";
+        console.error(err);
         
         if (msg === "Nickname is required") {
             setFieldErrors(prev => ({...prev, nickname: msg}));
@@ -166,36 +179,36 @@ function Profile({ token, onLogout }) {
     }
   };
 
-  if (!user) return <p>Завантаження...</p>;
+  if (!user) return <p>Завантаження профілю...</p>;
 
   return (
     <div style={{ padding: '20px', maxWidth: '600px', margin: '0 auto', fontFamily: 'Arial' }}>
       
       {/* РЕЖИМ ПЕРЕГЛЯДУ (Dashboard) */}
       {!isEditing ? (
-        <div className="view-mode">
+        <div className="view-mode profile-card">
             <h1>Мій профіль</h1>
             <div style={{display: 'flex', gap: '20px', alignItems: 'center', marginBottom: '20px'}}>
                 {user.photo_path ? (
                     <img src={`http://127.0.0.1:8000/${user.photo_path}`} alt="Avatar" 
                          style={{width: 150, height: 150, borderRadius: '50%', objectFit: 'cover'}} />
                 ) : (
-                    <div style={{width: 150, height: 150, background: '#ccc', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center'}}>No Photo</div>
+                    <div style={{width: 150, height: 150, background: '#e2e8f0', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#718096'}}>No Photo</div>
                 )}
                 <div>
                     <h2>{user.nickname || user.username}</h2>
+                    <p><strong>Роль:</strong> <span className={`badge ${user.role}`}>{user.role}</span></p>
                     <p><strong>Статус:</strong> {user.status}</p>
                     <p><strong>Ім'я:</strong> {user.first_name} {user.last_name}</p>
-                    <p><strong>Дата народження:</strong> {user.date_of_birth}</p>
+                    <p><strong>Дата народження:</strong> {user.date_of_birth ? new Date(user.date_of_birth).toLocaleDateString() : '-'}</p>
                     <p><strong>Стать:</strong> {user.sex ? 'Чоловіча' : 'Жіноча'}</p>
                 </div>
             </div>
-            <button onClick={handleEditClick} style={{padding: '10px 20px', fontSize: '16px'}}>Редагувати профіль</button>
-            <button onClick={onLogout} style={{marginLeft: '10px', padding: '10px 20px'}}>Вийти</button>
+            <button onClick={handleEditClick} style={{padding: '10px 20px', fontSize: '16px', cursor: 'pointer', background: '#4299e1', color: 'white', border: 'none', borderRadius: '4px'}}>Редагувати профіль</button>
         </div>
       ) : (
         /* РЕЖИМ РЕДАГУВАННЯ (Форма) */
-        <div className="edit-mode">
+        <div className="edit-mode profile-card">
           <h2>Редагування профілю</h2>
           
           <form onSubmit={handleSubmit} style={{display: 'flex', flexDirection: 'column', gap: '15px'}}>
@@ -237,7 +250,6 @@ function Profile({ token, onLogout }) {
                             borderColor: fieldErrors.first_name ? 'red' : '#ccc'
                         }} 
                     />
-                    {/* 👇 Помилка Імені */}
                     {fieldErrors.first_name && <p style={{color: 'red', fontSize: '12px', margin: '5px 0'}}>{fieldErrors.first_name}</p>}
                 </div>
                 <div style={{flex: 1}}>
@@ -252,7 +264,6 @@ function Profile({ token, onLogout }) {
                             borderColor: fieldErrors.last_name ? 'red' : '#ccc'
                         }} 
                     />
-                    {/* 👇 Помилка Прізвища */}
                     {fieldErrors.last_name && <p style={{color: 'red', fontSize: '12px', margin: '5px 0'}}>{fieldErrors.last_name}</p>}
                 </div>
             </div>
@@ -303,8 +314,8 @@ function Profile({ token, onLogout }) {
             <div>
                 <label>Статус:</label>
                 <select name="status" value={formData.status} onChange={handleChange} style={{width: '100%', padding: '8px'}}>
-                    <option value="Student">Студент</option>
-                    <option value="Teacher">Викладач</option>
+                    <option value="student">Студент</option>
+                    <option value="teacher">Викладач</option>
                 </select>
             </div>
 
@@ -312,8 +323,8 @@ function Profile({ token, onLogout }) {
             {error && <div style={{color: 'red', padding: '10px', background: '#fee', border: '1px solid red'}}>{error}</div>}
 
             <div style={{marginTop: '20px', display: 'flex', gap: '10px'}}>
-                <button type="submit" style={{padding: '10px 20px', background: 'green', color: 'white', border: 'none', cursor: 'pointer'}}>Зберегти</button>
-                <button type="button" onClick={handleCancel} style={{padding: '10px 20px', background: 'gray', color: 'white', border: 'none', cursor: 'pointer'}}>Скасувати</button>
+                <button type="submit" style={{padding: '10px 20px', background: '#48bb78', color: 'white', border: 'none', cursor: 'pointer', borderRadius: '4px'}}>Зберегти</button>
+                <button type="button" onClick={handleCancel} style={{padding: '10px 20px', background: '#a0aec0', color: 'white', border: 'none', cursor: 'pointer', borderRadius: '4px'}}>Скасувати</button>
             </div>
           </form>
         </div>

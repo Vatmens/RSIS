@@ -40,3 +40,88 @@
 .read-the-docs {
   color: #888;
 }
+
+body { margin: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f5f7fa; }
+
+.app-container { min-height: 100vh; display: flex; flex-direction: column; }
+
+.main-nav {
+    background: #ffffff;
+    padding: 0 2rem;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+}
+
+.nav-links { display: flex; gap: 20px; }
+
+.nav-link {
+    text-decoration: none;
+    color: #4a5568;
+    font-weight: 500;
+    padding: 8px 12px;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.nav-link:hover, .nav-link:focus { background: #edf2f7; color: #2d3748; }
+.admin-link { color: #805ad5; }
+.admin-link:hover { background: #f3e8ff; color: #6b46c1; }
+
+.user-info { display: flex; align-items: center; gap: 15px; font-size: 0.9rem; color: #718096; }
+
+.btn-logout {
+    background: #feb2b2;
+    color: #9b2c2c;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.btn-logout:hover { background: #fc8181; color: white; }
+
+.content { padding: 2rem; max-width: 1200px; margin: 0 auto; width: 100%; box-sizing: border-box;}
+
+/* Login Styles */
+.login-wrapper {
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.login-card {
+    background: white;
+    padding: 2.5rem;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+    width: 100%;
+    max-width: 350px;
+    text-align: center;
+}
+
+.login-card input {
+    width: 100%;
+    padding: 12px;
+    margin-bottom: 15px;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    box-sizing: border-box;
+}
+
+.login-card button {
+    width: 100%;
+    padding: 12px;
+    background: #667eea;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.login-hint { margin-top: 20px; font-size: 0.85rem; color: #718096; background: #f7fafc; padding: 10px; border-radius: 6px;}
